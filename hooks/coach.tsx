@@ -82,38 +82,41 @@ type Submission = {
   attached: readonly string[]
 }
 
-/** Writes this session's counts: read, change, write back. A failure here changes nothing for the prompt. */
+/**
+ * Writes this session's counts: one read and one write of its own entry,
+ * whatever else the store holds. A failure here changes nothing for the prompt.
+ */
 async function recordStats($: EngineInterface, change: (stats: Stats, now: number) => Stats): Promise<void> {
   try {
     const now = await $.clock.now()
     const key = `${STATS_PREFIX}${await $.session.id()}`
     const stored = readStats(await $.store.get(key))
-    if (stored === undefined) {
-      // A session's first count: entries long past are cleared, once per session.
-      for (const other of await $.store.keys()) {
-        if (other.startsWith(STATS_PREFIX) && other !== key) {
-          const entry = readStats(await $.store.get(other))
-          if (entry === undefined || now - entry.at > STATS_KEEP_MS) {
-            await $.store.delete(other)
-          }
-        }
-      }
-    }
     await $.store.set(key, change(stored ?? emptyStats(now), now))
   } catch {
     // Counting is never worth holding a prompt up for.
   }
 }
 
-/** Every session's counts, read from the store. */
+/**
+ * Every session's counts, read from the store when the person asks for
+ * them. Entries long past, or of a shape this version did not write, are
+ * cleared here rather than on the way of a prompt.
+ */
 async function readAllStats($: EngineInterface): Promise<{ keys: string[]; entries: Stats[] }> {
-  const keys = (await $.store.keys()).filter(key => key.startsWith(STATS_PREFIX))
+  const now = await $.clock.now()
+  const keys: string[] = []
   const entries: Stats[] = []
-  for (const key of keys) {
-    const entry = readStats(await $.store.get(key))
-    if (entry !== undefined) {
-      entries.push(entry)
+  for (const key of await $.store.keys()) {
+    if (!key.startsWith(STATS_PREFIX)) {
+      continue
     }
+    const entry = readStats(await $.store.get(key))
+    if (entry === undefined || now - entry.at > STATS_KEEP_MS) {
+      await $.store.delete(key)
+      continue
+    }
+    keys.push(key)
+    entries.push(entry)
   }
 
   return { keys, entries }

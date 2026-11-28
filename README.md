@@ -117,7 +117,7 @@ Claude Code 回答你的時候，手上已經有 CLAUDE.md、記憶、技能、�
 | --- | --- |
 | 太短（少於 `min_chars`）、單純的同意或繼續（「好，照你的計畫做」「好，繼續」）、回答 Claude 上一則結尾的提問、單純提問（「為什麼這裡要用 useMemo？」） | 不呼叫模型，直接送出。以「好」「繼續」開頭、後面接新任務的不算同意；含「那個」「剛剛」這類回指字眼的不算回答；含「幫我」「能不能」「把」的提問不算單純提問 |
 | session 第一則、`--resume` 後、對話超過 `fork_max_tokens` | 這時還不能帶著整個 session 評審；只看對話摘要等於從零判斷，所以不評審，直接送出 |
-| 第一列的 prompt 提到刪除、部署、推送、合併、遷移、寄送、commit 等難以復原的動作 | 照樣評審，不管多短、寫成什麼樣子 |
+| 第一列的 prompt 提到刪除、部署、推送、合併、遷移、寄送、付款等難以復原的動作 | 照樣評審，不管多短、寫成什麼樣子 |
 | Fable 5.2 上單純的「繼續」 | 照樣評審：官方建議在這個模型上說清楚核准的是什麼，Claude 上一則提出了具體步驟時會出聲 |
 | 評審後：目標、指涉、缺資訊或範圍有問題，或有高信心的過時寫法 | 教練模式出卡片；自動模式附加補充或改寫 |
 | 評審後：其他（沒寫測試、一般的寫法提醒、effort 建議） | 直接送出，不出聲；內容放在 `/prompt-coach last` |
@@ -137,7 +137,7 @@ Claude Code 回答你的時候，手上已經有 CLAUDE.md、記憶、技能、�
 | `/prompt-coach stats` | 累計統計：送出幾則、哪些沒評審與原因、出過幾次卡片、你在卡片上選了什麼、各類建議出現與被採用的次數 |
 | `/prompt-coach stats reset` | 統計歸零 |
 
-切換模式的指令只影響目前的 session（每個 session 在外掛的 store 裡存一筆，`/reload-plugins` 後仍有效）。統計跨 session 累計，只記次數，不記 prompt 內容；每個 session 存一筆，超過 90 天沒更新的會清掉。要改預設值，輸入 `/plugin configure prompt-coach@prompt-coach`（英文版是 `prompt-coach-en@prompt-coach`），或到 `/config` 調整。
+切換模式的指令只影響目前的 session（每個 session 在外掛的 store 裡存一筆，`/reload-plugins` 後仍有效）。統計跨 session 累計，只記次數，不記 prompt 內容；每個 session 存一筆，超過 90 天沒更新的在下次查看統計時清掉。要改預設值，輸入 `/plugin configure prompt-coach@prompt-coach`（英文版是 `prompt-coach-en@prompt-coach`），或到 `/config` 調整。
 
 ## 設定
 
@@ -234,7 +234,7 @@ Opus 5.5、Fable 5.2、Sonnet 5.5、Haiku 5.5 各有一個規則模組；其他�
 ```bash
 node scripts/manifest.mjs       # 產生中文版的 plugin.json（英文版：node scripts/manifest.mjs en），並檢查兩個版本只差在文字
 claude plugin validate .        # 檢查 manifest 與 hooks
-claude plugin test .            # 115 個測試（以中文版執行）
+claude plugin test .            # 116 個測試（以中文版執行）
 claude --plugin-dir .           # 載入這個資料夾試用（第一次載入後才有型別檔）
 npx -p typescript tsc -p .      # 型別檢查
 claude --debug                  # 每次評審會在 debug log 留一行 [prompt-coach] reviewed ...
@@ -265,7 +265,7 @@ tests/                 logic（純邏輯）、flow（各模式流程）、hold�
 
 ## 限制
 
-- 被評審的 prompt 會多等幾秒，並多一次模型呼叫，用訂閱時算在方案用量裡。0.4.0 實測（2.1.332，Sonnet 5.5 與 Opus 5.5，第一方連線）fork 約 2 到 9 秒；每次讀取整段對話的 prompt cache，另外約 4,800 tokens 的評審指示不進快取，輸出約 150 到 850 tokens。本機先篩掉的 prompt 不呼叫模型，也不用等。
+- 被評審的 prompt 會多等幾秒，並多一次模型呼叫，用訂閱時算在方案用量裡。0.4.0 實測（2.1.332，Sonnet 5.5 與 Opus 5.5，第一方連線）fork 約 2 到 11 秒；每次讀取整段對話的 prompt cache，另外約 4,800 tokens 的評審指示不進快取，輸出約 150 到 850 tokens。本機先篩掉的 prompt 不呼叫模型，也不用等。
 - 0.4.0 的判斷用無頭自動模式實測過一組 8 則的 prompt，Sonnet 5.5 兩次、Opus 5.5 一次（專案的 CLAUDE.md 寫了錯誤訊息的文字與位置、只能部署到 staging、有兩個設定檔；資料夾裡沒有程式碼）：
   - 「登入失敗時加上錯誤訊息」三次都判定不需出聲：fork 評審有把 CLAUDE.md 算進去。0.3.0 給這則 50 分，會跳卡片。
   - 第一則不再用對話摘要從零評審；「為什麼 React 的列表要加 key？」本機就放行，不用等。

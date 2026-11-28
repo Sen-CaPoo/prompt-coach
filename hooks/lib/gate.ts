@@ -49,8 +49,8 @@ const POINTING = /那個|這個|那些|這些|那邊|這邊|上面|上述|剛剛
  */
 const GO_AHEAD = /照你|照這|按你|依你|就這樣|開始吧|做吧|動手吧|就照|就用|\b(go ahead|sounds good|lgtm|as (you )?proposed|your plan)\b/i
 const GO_AHEAD_MAX_CHARS = 40
-/** Where a prompt made of go-ahead words splits into them: 「好，繼續」, "ok go". */
-const GO_AHEAD_SPLIT = /[\s,，、.。!！~～;；]+/
+/** Where a prompt made of go-ahead phrases splits into them: 「好，繼續」, "ok, do it". */
+const GO_AHEAD_SPLIT = /[,，、.。!！~～;；]+/
 
 const QUESTION_MAX_CHARS = 200
 const QUESTION_END = /([?？]|嗎|呢)[\s)）」』"'.。]*$/
@@ -61,7 +61,7 @@ const QUESTION_END = /([?？]|嗎|呢)[\s)）」』"'.。]*$/
  * Broad on purpose: a false match only costs a review.
  */
 const REQUEST_WORDS =
-  /幫我|幫忙|幫我們|請你|請幫|麻煩|能不能|能否|可不可以|可以幫|要不要|你可以|你能|順便|把|\b(can you|could you|would you|will you|can we|could we|please|pls|let's|lets)\b/i
+  /幫我|幫忙|幫我們|請你|請幫|麻煩|能不能|能否|可不可以|可以幫|要不要|你可以|你能|順便|把|好嗎|好不好|行嗎|可以嗎|\b(can you|could you|would you|will you|can we|could we|please|pls|let's|lets)\b/i
 
 /** Whether a prompt brings up an action that is hard to take back: such a prompt is always reviewed, however short. */
 export function isRisky(text: string): boolean {
@@ -90,8 +90,13 @@ function isGoAhead(text: string): boolean {
     return true
   }
   const flat = fold(text)
-  const words = flat.split(GO_AHEAD_SPLIT).filter(word => word !== '')
-  if (words.length > 0 && words.every(isBareContinuation)) {
+  // Each phrase is a go-ahead as a whole ("do it") or word by word ("ok go").
+  const isGoAheadPhrase = (phrase: string) => isBareContinuation(phrase) || phrase.split(' ').every(isBareContinuation)
+  const phrases = flat
+    .split(GO_AHEAD_SPLIT)
+    .map(phrase => phrase.trim())
+    .filter(phrase => phrase !== '')
+  if (phrases.length > 0 && phrases.every(isGoAheadPhrase)) {
     return true
   }
 

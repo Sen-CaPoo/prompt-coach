@@ -35,7 +35,7 @@ export type Stats = {
 }
 
 export const STATS_PREFIX = 'stats:'
-/** A session's entry older than this is dropped when a new session starts counting. */
+/** A session's entry not written for this long is dropped when the stats are next read. */
 export const STATS_KEEP_MS = 90 * 24 * 60 * 60 * 1000
 
 export function emptyStats(now: number): Stats {

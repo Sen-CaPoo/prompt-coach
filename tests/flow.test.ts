@@ -62,6 +62,7 @@ function world(on: On, w: World = {}) {
     logs: [] as string[],
     toasts: [] as string[],
     fills: [] as string[],
+    storeGets: [] as string[],
   }
   const answered = (text: string): ModelCompleteResult => ({ isAnswered: true, text, usage: USAGE })
   const reply = JSON.stringify(w.review ?? REVIEW)
@@ -72,7 +73,11 @@ function world(on: On, w: World = {}) {
   mock.env(on, {})
   // The plugin's store, in memory and in view of the test.
   const store = new Map<string, unknown>(Object.entries(w.store ?? {}))
-  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('store.get', (_, e) => {
+    calls.storeGets.push(e.key)
+
+    return { value: store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     store.set(e.key, e.value)
 
@@ -715,13 +720,12 @@ describe('/prompt-coach stats', () => {
       },
     })
     await calls.clock.set(100 * day)
-    expect((await $.command.run(command('stats'))).text).toContain(`${new Date(1 * day).toISOString().slice(0, 10)} 起，2 個 session`)
-
-    await $.prompt.submit(typed(PROMPT))
-    // This session's first count cleared the entry long past, and nothing else.
+    // Reading the stats clears the entry long past, and nothing else.
+    expect((await $.command.run(command('stats'))).text).toContain(`${new Date(95 * day).toISOString().slice(0, 10)} 起，1 個 session`)
     expect(calls.store.has('stats:long-ago')).toBe(false)
     expect(calls.store.has('override:session-1')).toBe(true)
 
+    await $.prompt.submit(typed(PROMPT))
     const report = (await $.command.run(command('stats'))).text ?? ''
     expect(report).toContain('2 個 session')
     expect(report).toContain('經手的 prompt：4 則')
@@ -734,6 +738,17 @@ describe('/prompt-coach stats', () => {
     expect((await $.command.run(command('stats  reset'))).text).toContain('已清除 2 個 session')
     expect((await $.command.run(command('stats'))).text).toContain('還沒有任何統計')
     expect(calls.store.has('override:session-1')).toBe(true)
+  })
+
+  // Counting reads and writes this session's entry alone: a store holding
+  // hundreds of other sessions costs a prompt nothing more.
+  test('counting a prompt touches only this session’s entry', { options: { mode: 'coach' } }, async ($, on) => {
+    const others = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`stats:old-${i}`, entry(0, { reviewed: 1 })]))
+    const calls = world(on, { store: others })
+    await $.prompt.submit(typed('好'))
+
+    expect(calls.storeGets.filter(key => key.startsWith('stats:'))).toEqual(['stats:session-1'])
+    expect(calls.store.get('stats:session-1')).toMatchObject({ skipped: { short: 1 } })
   })
 
   test('an entry this version did not write is left out', { options: { mode: 'coach' } }, async ($, on) => {

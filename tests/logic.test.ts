@@ -169,6 +169,8 @@ describe('what needs no review', () => {
     expect(localSkip('繼續', [], false)).toBe('go-ahead')
     expect(localSkip('好，繼續', [], false)).toBe('go-ahead')
     expect(localSkip('Sounds good, go ahead', [], false)).toBe('go-ahead')
+    expect(localSkip('ok, do it', [], false)).toBe('go-ahead')
+    expect(localSkip('yes, keep going', [], false)).toBe('go-ahead')
     expect(localSkip('繼續', [], true)).toBeUndefined()
     expect(localSkip('好，照你的計畫做吧', [], true)).toBe('go-ahead')
   })
@@ -201,6 +203,9 @@ describe('what needs no review', () => {
     expect(localSkip('可以幫我修好登入嗎？', [], false)).toBeUndefined()
     expect(localSkip('能不能把 timeout 改成 30 秒？', [], false)).toBeUndefined()
     expect(localSkip('可以把它拆成兩個檔案嗎？', [], false)).toBeUndefined()
+    expect(localSkip('修一下這個 bug 好嗎？', [], false)).toBeUndefined()
+    // A commit is easy to take back: asking about one is a plain question.
+    expect(localSkip('上一個 commit 改了什麼？', [], false)).toBe('question')
     expect(localSkip('Can you fix the login page?', [], false)).toBeUndefined()
   })
 
@@ -210,7 +215,6 @@ describe('what needs no review', () => {
     expect(localSkip('ok, push it', [], false)).toBeUndefined()
     expect(localSkip('好，直接寄給全部客戶', [], false)).toBeUndefined()
     expect(localSkip('Can we send this to all customers?', [], false)).toBeUndefined()
-    expect(localSkip('ok, commit', [], false)).toBeUndefined()
   })
 })
 

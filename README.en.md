@@ -109,7 +109,7 @@ When Claude Code answers you, it already has your CLAUDE.md, memory, skills, the
 | --- | --- |
 | Too short (under `min_chars`), a plain go-ahead ("ok, go ahead with your plan", "ok, continue"), an answer to the question Claude ended its last message with, a plain question ("why does this use useMemo?") | No model call; sent as typed. A new task after "ok" or "continue" is not a go-ahead; a prompt with "that", "this" or "earlier" in it is not taken as an answer; a question with "can you", "could you" or "please" is not a plain question |
 | The session's first prompt, after `--resume`, or a conversation past `fork_max_tokens` | The review cannot see the session yet; judging from a digest would be judging from nothing, so it is not reviewed |
-| A prompt in the first row that brings up delete, deploy, push, merge, migrate, send, commit or another action hard to undo | Reviewed anyway, however short or worded |
+| A prompt in the first row that brings up delete, deploy, push, merge, migrate, send, pay or another action hard to undo | Reviewed anyway, however short or worded |
 | A bare "continue" on Fable 5.2 | Reviewed anyway: Anthropic's guidance for that model is to say what is approved, so it speaks up when Claude's last message proposed specific steps |
 | After the review: the goal, a reference, missing information or the scope is a real problem, or a high-confidence finding about the wording | Coach mode shows a card; auto mode attaches notes or rewrites |
 | After the review: anything else (no test named, ordinary wording hints, effort advice) | Sent as typed, without a word; the details are in `/prompt-coach last` |
@@ -129,7 +129,7 @@ Text other plugins attached to the prompt (a memory recall, for one) goes to the
 | `/prompt-coach stats` | Running counts: prompts seen, which were not reviewed and why, how many cards, what you chose on them, and how often each kind of suggestion came up and was taken |
 | `/prompt-coach stats reset` | Clears the counts |
 
-Mode switches last for the session (one entry per session in the plugin's store, so they survive `/reload-plugins`). Stats add up across sessions and hold counts only, never what a prompt said; each session keeps one entry, and an entry not updated for 90 days is cleared. To change the defaults, run `/plugin configure prompt-coach-en@prompt-coach` (`prompt-coach@prompt-coach` for the Traditional Chinese build), or edit them in `/config`.
+Mode switches last for the session (one entry per session in the plugin's store, so they survive `/reload-plugins`). Stats add up across sessions and hold counts only, never what a prompt said; each session keeps one entry, and an entry not updated for 90 days is cleared the next time the stats are read. To change the defaults, run `/plugin configure prompt-coach-en@prompt-coach` (`prompt-coach@prompt-coach` for the Traditional Chinese build), or edit them in `/config`.
 
 ## Options
 
@@ -226,7 +226,7 @@ Each build's manifest is one of the two entries in `.claude-plugin/marketplace.j
 ```bash
 node scripts/manifest.mjs       # plugin.json for the Traditional Chinese build (English: node scripts/manifest.mjs en); also checks the builds differ in words only
 claude plugin validate .        # manifest and hooks
-claude plugin test .            # 115 tests, run as the Traditional Chinese build
+claude plugin test .            # 116 tests, run as the Traditional Chinese build
 claude --plugin-dir .           # load this folder (the types are written on first load)
 npx -p typescript tsc -p .      # type check
 claude --debug                  # each review leaves a line: [prompt-coach] reviewed ...
@@ -236,7 +236,7 @@ Change an option in both entries at once; `manifest.mjs` stops when their defaul
 
 ## Limits
 
-- A reviewed prompt waits a few seconds and costs one more model call; on a subscription it counts toward your plan's usage. Measured for 0.4.0 on 2.1.332 with Sonnet 5.5 and Opus 5.5 over a first-party connection: a fork takes about 2 to 9 seconds, reads the whole conversation from the prompt cache each time, sends about 4,800 tokens of review instructions outside the cache, and writes 150 to 850 tokens of output. A prompt let through by the local check makes no model call and does not wait.
+- A reviewed prompt waits a few seconds and costs one more model call; on a subscription it counts toward your plan's usage. Measured for 0.4.0 on 2.1.332 with Sonnet 5.5 and Opus 5.5 over a first-party connection: a fork takes about 2 to 11 seconds, reads the whole conversation from the prompt cache each time, sends about 4,800 tokens of review instructions outside the cache, and writes 150 to 850 tokens of output. A prompt let through by the local check makes no model call and does not wait.
 - 0.4.0's judgement was tried in headless auto mode on a set of 8 prompts, twice with Sonnet 5.5 and once with Opus 5.5 (the project's CLAUDE.md gives the error message's wording and placement, allows deploys to staging only and names two config files; the folder holds no code):
   - "show an error message when login fails" was judged to need nothing all three times: the fork review counts CLAUDE.md. 0.3.0 scored it 50 and would show a card.
   - The first prompt is no longer reviewed from a digest; "why do React lists need a key?" goes through on the local check, with no wait.

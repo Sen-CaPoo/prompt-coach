@@ -89,8 +89,8 @@ const FLAG = /(?<![\w-])--?[A-Za-z][\w-]*/g
 const COMMAND =
   /\b(git|npm|npx|pnpm|yarn|bun|pip|pipx|uv|brew|apt|rm|mv|cp|curl|wget|docker|kubectl|helm|terraform|sudo|chmod|chown|ssh|scp|make|bash|sh|zsh|powershell|pwsh|cmd)\b/gi
 const RISKY_EN =
-  /\b(push|force|deploy|reset|drop|delet|truncat|merg|rebas|publish|releas|uninstall|migrat|revert|overwrit|wipe|purg|rm|sudo|send|commit|kill|chmod)\w*/gi
-const RISKY_ZH = /刪除|刪掉|移除|部署|推送|推到|合併|重建|覆蓋|強制|發佈|發布|還原|重置|清空|遷移|上線|解除安裝|寄給|寄出|寄信|發送|提交|付款|轉帳|格式化/g
+  /\b(push|force|deploy|reset|drop|delet|truncat|merg|rebas|publish|releas|uninstall|migrat|revert|overwrit|wipe|purg|rm|sudo|send|kill|chmod)\w*/gi
+const RISKY_ZH = /刪除|刪掉|移除|部署|推送|推到|合併|重建|覆蓋|強制|發佈|發布|還原|重置|清空|遷移|上線|解除安裝|寄給|寄出|寄信|發送|付款|轉帳|格式化/g
 
 function matches(text: string, pattern: RegExp): string[] {
   return [...text.matchAll(pattern)].map(found => found[0].toLowerCase())
