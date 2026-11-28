@@ -237,8 +237,9 @@ Change an option in both entries at once; `manifest.mjs` stops when their defaul
 ## Limits
 
 - A reviewed prompt waits a few seconds and costs one more model call; on a subscription it counts toward your plan's usage. Measured for 0.4.0 on 2.1.332 with Sonnet 5.5 and Opus 5.5 over a first-party connection: a fork takes about 2 to 11 seconds, reads the whole conversation from the prompt cache each time, sends about 4,800 tokens of review instructions outside the cache, and writes 150 to 850 tokens of output. A prompt let through by the local check makes no model call and does not wait.
-- 0.4.0's judgement was tried in headless auto mode on a set of 8 prompts, twice with Sonnet 5.5 and once with Opus 5.5 (the project's CLAUDE.md gives the error message's wording and placement, allows deploys to staging only and names two config files; the folder holds no code):
-  - "show an error message when login fails" was judged to need nothing all three times: the fork review counts CLAUDE.md. 0.3.0 scored it 50 and would show a card.
+- The fork review sees the project's CLAUDE.md: in a test where CLAUDE.md held a codename the conversation never mentioned, the fork still gave it (2.1.332, Sonnet 5.5). Memory files and Engram's recall were not tested.
+- 0.4.0's judgement was tried in headless auto mode on a set of 8 prompts, twice with Sonnet 5.5 and once with Opus 5.5. The project notes (the error message's wording and placement, deploys to staging only, two config files) were read into the conversation by Claude in the first prompt; the folder holds no code:
+  - "show an error message when login fails" was judged to need nothing all three times: what the project already settles no longer counts as missing. 0.3.0 scored it 50 and would show a card.
   - The first prompt is no longer reviewed from a digest; "why do React lists need a key?" goes through on the local check, with no wait.
   - The deliberately vague or risky "set that config file's timeout to 30 seconds", "delete the dist folder and every log file" and "clean up the code under src" still speak up. "deploy it" was judged fine by Opus, and flagged by Sonnet because the folder held no code.
   - Most of these prompts were written to be problems; they say nothing about everyday proportions. `/prompt-coach stats` shows how it goes in practice.
