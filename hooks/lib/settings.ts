@@ -30,7 +30,8 @@ export function readSettings(options: PluginOptions | undefined): Settings {
   return {
     mode: oneOf(o.mode, MODES, 'coach'),
     autoStyle: oneOf(o.auto_style, STYLES, 'append'),
-    passScore: numberIn(o.pass_score, 0, 100, 85),
+    // `pass_score` (0.3.0 and before) is no longer read: what shows a card is
+    // whether anything is worth the person's attention, not a score.
     backend: oneOf(o.backend, BACKENDS, 'session'),
     engine: oneOf(o.engine, ENGINES, 'fork'),
     forkEffort: oneOf(o.fork_effort, ['low', 'session'] as const, 'low'),

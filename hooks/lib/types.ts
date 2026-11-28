@@ -10,7 +10,6 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type Settings = {
   mode: Mode
   autoStyle: AutoStyle
-  passScore: number
   backend: Backend
   engine: Engine
   /** `low`: the fork names its own effort level. `session`: it names none and runs at the session's. */
@@ -102,6 +101,12 @@ export type Outcome = {
   original: string
   score: number
   review: Review
+  /**
+   * What is worth the person's attention (`check:<id>`, `finding:<id>`): only
+   * these show a card or change a prompt. Empty, the prompt goes out as typed
+   * and nothing is said.
+   */
+  issues: string[]
   lint: LintHit[]
   /** Additions whose quotes were found in the conversation, plus ask-first notes. */
   additions: Addition[]
@@ -112,3 +117,10 @@ export type Outcome = {
   action: 'passed' | 'appended' | 'rewrote' | 'applied' | 'original' | 'auto-sent' | 'edit' | 'cancelled' | 'skipped'
   elapsedMs: number
 }
+
+/**
+ * Why a prompt went out with no model review: too short, a go-ahead, an
+ * answer to the assistant's question, a plain question, or no view of the
+ * session to review it against.
+ */
+export type SkipReason = 'short' | 'go-ahead' | 'answer' | 'question' | 'no-context'

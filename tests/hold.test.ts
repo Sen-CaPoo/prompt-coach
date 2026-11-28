@@ -114,7 +114,9 @@ describe('the card in a pane', () => {
     await clock.advance(1000)
 
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-    expect(await ui.find({ type: 'Text', text: /40 分/ })).toBeDefined()
+    // The pane's title bar names the coach; the card's title is the model. No score.
+    expect(await ui.find({ type: 'Text', text: /^Sonnet 5\.5$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /分/ })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /觀念解析/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /· 沒有完成標準/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^修正登入頁/ })).toBeDefined()
@@ -270,7 +272,7 @@ describe('where no pane is placed', () => {
     const ui = await $.ui.mount({ ...band(false), surface: 'terminal' })
     expect(await ui.find({ type: 'Text', text: /^修正登入頁/ })).toBeDefined()
     // Nothing around the band names the coach, so its title does.
-    expect(await ui.find({ type: 'Text', text: /^提示詞教練 · Sonnet 5\.5 · 40 分$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^提示詞教練 · Sonnet 5\.5$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\d+ 秒後自動用原文送出/ })).toBeDefined()
     expect((await ui.findAll({ type: 'Button' })).length).toBe(4)
     await $.ui.press({ plugin: 'prompt-coach', key: 'apply' })

@@ -10,8 +10,11 @@ import type { ModelProfile } from './types'
  * - Claude Code claude-api skill: shared/prompt-audit.md (pattern tables, keep list, audit principles)
  * Checked 2026-11-11.
  */
-export const COMMON_RULES = `What a good prompt gives the agent
-A prompt helps when it tells the agent something it does not already know: which thing to work on, what the problem is, what "done" looks like, what is in or out of scope. Scope and intent are things only the person knows. A short, plain prompt is often right as it is, and an exploratory question ("what would you improve in this file?") needs no more detail. A review that finds nothing changes nothing: an empty result is a good result, and a change made to look useful is a bad one.
+export const COMMON_RULES = `What the agent already has
+The prompt will be answered by Claude Code with the whole session in view: its system prompt, the instruction files (CLAUDE.md and the like), the memory, rules and skills loaded into it, every earlier message and tool result, and any text attached to this prompt. It can read the code, run commands, and ask the person before acting, and it does ask when something it needs is unclear. A gap counts only when none of that fills it.
+
+When to speak up
+Most prompts need nothing. A short prompt that leans on the conversation, the instruction files or the memory is normal and fine, and so is an exploratory question ("what would you improve in this file?"). Speak up only where the agent is likely to go confidently wrong: guess something only the person knows, pick the wrong one of two things, or take an action that is hard to undo beyond what the person meant. Something left unsaid that the agent can look up, infer, or will sensibly ask about is not a gap. An empty review is the expected result. A remark made to look useful is a bad one: every remark costs the person time.
 
 Classify the prompt ("kind")
 - task: asks for something to be changed, built, run or produced.
@@ -21,12 +24,12 @@ Classify the prompt ("kind")
 - other: anything else.
 
 Checks ("checks")
-Give each check a status of "pass", "fail" or "na", and when it fails a one-sentence note saying what is missing (see "Who reads the notes").
-- goal: the prompt says what to do, or what answer is wanted.
-- done: for a task, what counts as finished or how to check it: a test, a build, a command, an observable result. "na" for question, explore and continuation.
-- reference: every reference to earlier context ("that", "the login part", "上面那個") points at exactly one thing in the conversation. "na" when the prompt makes no such reference.
-- scope: for a task that changes files or systems, what may change and what must stay as it is. "na" otherwise. You cannot know the scope; when it is missing, fail the check and say so.
-- context: the prompt and the conversation together hold what the task needs. Fail it when something only the person knows is missing and would change the approach, such as the wording of a message, the target environment or the audience, and name what is missing.
+Give each check a status of "pass", "fail" or "na". Leaving something unsaid is not a failure: fail a check only as described here, and then give a one-sentence note saying what is missing (see "Who reads the notes").
+- goal: "fail" only when neither the prompt nor the conversation shows what is to be done or what answer is wanted.
+- reference: "fail" only when something the prompt points at ("that", "the login part", "上面那個") could mean two or more different things in the conversation or the code, and the choice would change the work. A reference the agent can settle from the conversation, the instruction files or by reading the code passes. "na" when the prompt makes no such reference.
+- context: "fail" only when something only the person knows is missing (the wording of a message users will see, the target environment, the audience), nothing in the conversation, the instruction files, the memory or the code settles it, and a wrong guess would change the result. Name what is missing. What the agent can look up, or would ask about anyway, passes.
+- scope: "na" unless the task brings up an action that is hard to undo or reaches wide: deleting, deploying, pushing, migrating data, rewriting many files, changing shared configuration. "fail" when such a task has nothing bounding it in the prompt, the conversation or the instruction files, and say which bound is missing. Never fail a task for not listing which files may change.
+- done: "na" unless the model notes call for a check of it. Never fail a task only because it names no test: the agent checks its own work.
 
 Dated wording ("findings")
 Report wording from this list when it is really in the prompt and really an instruction, not part of pasted code, logs or quoted text. Use the id shown. "evidence" is the exact words from the prompt. "why" is one sentence. "suggestion" is the replacement wording, or the setting to change. "confidence" is high when the model notes or this list say the behaviour is documented for the target model, medium when it is widely observed, low when it is only a hunch; a low-confidence finding is kept for the full report only and never applied.
@@ -41,7 +44,7 @@ Report wording from this list when it is really in the prompt and really an inst
 - grader_talk: describes a grader or hidden tests instead of the requirement. Suggest stating the requirement. Medium.
 - step_script: a judgment task written as STEP 1, STEP 2, STEP 3. The model's own plan usually beats a hand-written script. Suggest stating the outcome, the constraints and how to verify. Keep numbered steps where the order truly matters, as in a deploy or a destructive operation. Action "flag". Medium.
 - conflict: two instructions in the prompt, or the prompt and the conversation, that contradict each other. Action "flag". Medium.
-The model notes may add ids or change this advice. A pattern scan ran before you; its hits are listed with the prompt. Confirm or dismiss each one in context.
+The model notes may add ids or change this advice. A pattern scan ran before you; its hits are listed with the prompt. Confirm or dismiss each one in context. Only a high-confidence finding is shown to the person on its own, so give "high" only where the model notes or this list say so.
 
 Never propose removing or weakening
 - background, audience, constraints, and the reasons for them. Length alone is never a reason to cut.
@@ -51,7 +54,7 @@ Never propose removing or weakening
 - the keyword ultrathink: Claude Code acts on it.
 
 Notes the prompt could carry ("additions")
-When the prompt leans on something the conversation already settled but does not say it, add a note. Kinds:
+Give notes only for a check that failed; when no check failed, "additions" is []. A note fixes the gap the check found, using what the conversation already settled. Kinds:
 - target: which file, function or thing is meant.
 - symptom: the known problem being fixed.
 - verify: a check command or test the conversation already mentioned.
@@ -67,7 +70,7 @@ Write the prompt the person would have written with a little more care: their me
 - Add nothing the person or the conversation did not state. Where something is unknown, tell the agent to ask first.
 - Do not add steps, emphasis, a role statement or any instruction about thinking.
 - For a continuation, name what is approved in the assistant's own words for the steps it proposed, and nothing more.
-- When the prompt is fine as it is, or is shown to you only in part, set "rewrite" to "".
+- When no check failed and there is no high-confidence finding, or the prompt is shown to you only in part, set "rewrite" to "".
 
 Effort ("effort")
 "advice" is "keep", "lower" or "raise", judged against the effort guide in the model notes; "why" is one sentence. This is advice to the person about /effort. Never write it into the prompt.

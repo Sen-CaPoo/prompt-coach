@@ -23,7 +23,7 @@ export const fable52: ModelProfile = {
 - think_less: at medium effort and above such a line does not stop the model thinking. Use action "effort": remove the line and lower the effort level.
 - no_lazy: on this model, plain text asking it to finish the whole task is useful at low and medium effort, where it more often stops early with a list of what remains. Do not flag a calm "finish the whole task". Flag insults and shouting as pressure instead.
 - numeric_cap: hard style rules ("one instruction per sentence, in 20 words or fewer") can make its prose choppy. Effort barely changes how long its replies are, so length belongs in the prompt, described by audience and purpose.
-- A request for a report, summary or handoff that does not say who will read it: fail the context check and say which reader and which details are missing.`,
+- A request for a report, summary or handoff that does not say who will read it, where nothing in the conversation, the instruction files or the memory says so either: fail the context check and say which reader and which details are missing.`,
   effortGuide: {
     low: 'For quick back-and-forth and well-specified tasks. On long multistep work it is more likely to stop early with a list of what remains.',
     medium: 'For interactive coding, chat and everyday knowledge work. On long multistep work it stops early more often than at high.',

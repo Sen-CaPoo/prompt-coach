@@ -8,8 +8,8 @@
       "name": "prompt-coach",
       "source": "./",
       "strict": false,
-      "version": "0.3.0",
-      "description": "送出前，依 session 的模型與 effort，對照 Anthropic 的提示詞指引評審每一則 prompt。教練模式顯示結果讓你選，自動模式直接套用。介面為正體中文；英文版是 prompt-coach-en。",
+      "version": "0.4.0",
+      "description": "送出前，依 session 的模型與 effort，對照 Anthropic 的提示詞指引檢查 prompt。只有 Claude 很可能猜錯、而且猜錯代價高時才出聲，其他一律直接送出。教練模式顯示結果讓你選，自動模式直接套用。介面為正體中文；英文版是 prompt-coach-en。",
       "author": {
         "name": "Sen-CaPoo"
       },
@@ -42,14 +42,6 @@
           ],
           "default": "append"
         },
-        "pass_score": {
-          "type": "number",
-          "title": "通過分數",
-          "description": "教練模式下，分數達到這個值（0–100）就直接送出，不詢問。預設：85",
-          "default": 85,
-          "min": 0,
-          "max": 100
-        },
         "auto_send_seconds": {
           "type": "number",
           "title": "沒回應時自動送出（秒）",
@@ -71,7 +63,7 @@
         "engine": {
           "type": "string",
           "title": "session 的評審方式",
-          "description": "fork：由 session 的模型帶著完整對話評審，沿用 prompt cache。complete：另外呼叫一次，只看得到對話摘要。預設：fork",
+          "description": "fork：由 session 的模型帶著完整對話（含 CLAUDE.md、記憶）評審，沿用 prompt cache；還不能 fork 時（session 第一則、resume 後）不評審。complete：另外呼叫一次，只看得到對話摘要，看不到 CLAUDE.md 與記憶，所以只檢查寫法。預設：fork",
           "options": [
             "fork",
             "complete"
@@ -125,7 +117,7 @@
         "fork_max_tokens": {
           "type": "number",
           "title": "fork 的對話上限",
-          "description": "對話超過這個 context tokens 數時改用 complete，評審成本就不會跟著對話成長。預設：200000",
+          "description": "對話超過這個 context tokens 數時就不評審，評審成本不會跟著對話成長。預設：200000",
           "default": 200000,
           "min": 1000,
           "max": 2000000
@@ -142,8 +134,8 @@
       "name": "prompt-coach-en",
       "source": "./",
       "strict": false,
-      "version": "0.3.0",
-      "description": "Reviews each prompt before it is sent, against Anthropic's prompting guidance for the session's model and effort level. Coach mode shows the findings and lets you choose; auto mode applies them. English interface; the Traditional Chinese build is prompt-coach.",
+      "version": "0.4.0",
+      "description": "Checks each prompt before it is sent, against Anthropic's prompting guidance for the session's model and effort level, and speaks up only where Claude is likely to guess wrong at a cost; everything else goes out as typed. Coach mode shows the findings and lets you choose; auto mode applies them. English interface; the Traditional Chinese build is prompt-coach.",
       "author": {
         "name": "Sen-CaPoo"
       },
@@ -176,14 +168,6 @@
           ],
           "default": "append"
         },
-        "pass_score": {
-          "type": "number",
-          "title": "Pass score",
-          "description": "Coach mode sends a prompt without asking when it scores at least this much (0-100). Default: 85",
-          "default": 85,
-          "min": 0,
-          "max": 100
-        },
         "auto_send_seconds": {
           "type": "number",
           "title": "Auto-send after (seconds)",
@@ -205,7 +189,7 @@
         "engine": {
           "type": "string",
           "title": "Session review engine",
-          "description": "fork: the session's own model reviews with the whole conversation in view, reusing its prompt cache. complete: a separate call that sees only a digest of the conversation. Default: fork",
+          "description": "fork: the session's own model reviews with the whole conversation in view (CLAUDE.md and memory included), reusing its prompt cache; while no fork can be made (the session's first prompt, after a resume) nothing is reviewed. complete: a separate call that sees only a digest of the conversation, not CLAUDE.md or memory, so it checks only the wording. Default: fork",
           "options": [
             "fork",
             "complete"
@@ -259,7 +243,7 @@
         "fork_max_tokens": {
           "type": "number",
           "title": "Largest conversation to fork",
-          "description": "Past this many context tokens the review uses the complete engine, so its cost stops growing with the conversation. Default: 200000",
+          "description": "Past this many context tokens prompts are not reviewed, so the cost stops growing with the conversation. Default: 200000",
           "default": 200000,
           "min": 1000,
           "max": 2000000

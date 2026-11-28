@@ -19,7 +19,7 @@ export const haiku55: ModelProfile = {
 - think_less: the model still thinks when told to answer directly. Use action "effort".
 - Verification: at low and medium effort it sometimes reports a code change as done without running a check. When the prompt asks for a code change without naming a way to check it, fail the done check and say which real check is missing: the project's tests, type-checker or build, or running the changed command.
 - blanket_search: a blanket instruction to search for every factual question made it search on about half of the prompts that needed none, in Anthropic's tests. Flag it (medium) and suggest naming the kind of fact to check: records, prices, versions, rules, anything "latest".
-- A question about facts that change, with no request to check them: note in the context check that asking it to verify current facts would help. Do not add a search instruction yourself.
+- unchecked_facts: a question about facts that change (versions, prices, rules, anything "latest") with no request to check them. Raise it (medium) and suggest asking it to check current facts. Do not fail a check for it, and do not add a search instruction yourself.
 - show_reasoning: dated wording here too, though this model has no documented refusal for it.
 - At low effort in a long coding session it sometimes stops early and hands the task back. That is an effort matter, not a wording one.`,
   effortGuide: {

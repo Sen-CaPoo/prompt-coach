@@ -1,4 +1,5 @@
-import type { AdditionKind, CheckId, Language } from './types'
+import type { Stats } from './stats'
+import type { AdditionKind, CheckId, Language, SkipReason } from './types'
 
 /**
  * Every word the person reads, in each interface language.
@@ -21,7 +22,6 @@ export type Strings = {
   reviewing: string
   checks: Record<CheckId, string>
   additions: Record<AdditionKind, string>
-  scoreLabel: (score: number) => string
   /** A label and its text, with the colon of the language. */
   labelled: (label: string, text: string) => string
   tipsLabel: string
@@ -41,15 +41,15 @@ export type Strings = {
   escHint: string
   autoSendIn: (seconds: number) => string
   autoSent: (seconds: number) => string
-  askQuestion: (score: number) => string
-  clean: (score: number) => string
-  passed: (score: number) => string
+  askQuestion: (count: number) => string
   reviewFailed: (reason: string) => string
   appended: (count: number) => string
   rewrote: string
   originalWas: (text: string) => string
   rewriteRefused: (reason: string) => string
   hintsLeft: (count: number) => string
+  /** Auto mode found something worth a word, and had nothing it may apply on its own. */
+  flagged: (count: number) => string
   dropCancelled: string
   dropEdit: string
   dropBusy: string
@@ -63,6 +63,44 @@ export type Strings = {
   lastHeader: (score: number, action: string, via: string, ms: number) => string
   actions: Record<string, string>
   unknownModel: string
+  /** In `/prompt-coach last`: what was worth saying, or that nothing was. */
+  issuesLine: (labels: readonly string[]) => string
+  skipReasons: Record<SkipReason, string>
+  statsReport: (total: Stats, sessions: number) => string
+  noStats: string
+  statsReset: (sessions: number) => string
+}
+
+/** An issue key (`check:reference`, `finding:show_reasoning`) in words. */
+export function issueLabel(s: Strings, key: string): string {
+  const [kind, id = ''] = key.split(':')
+  if (kind === 'check' && id in s.checks) {
+    return s.checks[id as CheckId]
+  }
+
+  return `${s.findingsLabel} ${id}`
+}
+
+/** `label n` pairs with a count above zero, joined; `none` when there are none. */
+function listed(pairs: readonly (readonly [string, number | undefined])[], separator: string, none: string): string {
+  const shown = pairs.filter(([, n]) => (n ?? 0) > 0).map(([label, n]) => `${label} ${n}`)
+
+  return shown.length === 0 ? none : shown.join(separator)
+}
+
+function sumOf(record: Record<string, number>): number {
+  return Object.values(record).reduce((sum, n) => sum + n, 0)
+}
+
+function day(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+/** The issues, most often found first. */
+function issueRows(s: Strings, total: Stats): [string, { seen: number; taken: number }][] {
+  return Object.entries(total.issues)
+    .sort((a, b) => b[1].seen - a[1].seen)
+    .map(([key, entry]) => [issueLabel(s, key), entry])
 }
 
 /** Text ending as a sentence: the stop is added where the model left none. */
@@ -72,12 +110,11 @@ function sentence(text: string, stop: string): string {
 
 const zhTW: Strings = {
   name: '提示詞教練',
-  commandDescription: '提示詞教練：切換模式（coach／auto／off）、自動模式的做法（append／rewrite），或查看狀態與上一次的評審',
-  commandHint: '[coach|auto|off|append|rewrite|status|last]',
+  commandDescription: '提示詞教練：切換模式（coach／auto／off）、自動模式的做法（append／rewrite），或查看狀態、上一次的評審與統計',
+  commandHint: '[coach|auto|off|append|rewrite|status|last|stats]',
   reviewing: '評審這則 prompt 中…',
   checks: { goal: '目標', done: '完成標準', reference: '指涉', scope: '範圍', context: '缺資訊' },
   additions: { target: '對象', symptom: '問題', verify: '驗證', ask_first: '先問' },
-  scoreLabel: score => `${score} 分`,
   labelled: (label, text) => `${label}：${text}`,
   tipsLabel: '觀念解析',
   checkHints: {
@@ -105,15 +142,14 @@ const zhTW: Strings = {
   escHint: 'Esc 也可以取消',
   autoSendIn: seconds => `${seconds} 秒後自動用原文送出`,
   autoSent: seconds => `${seconds} 秒沒有回應，已用原文送出`,
-  askQuestion: score => `提示詞教練給這則 ${score} 分，要怎麼送出？`,
-  clean: score => `這則沒問題（${score} 分）`,
-  passed: score => `${score} 分，已送出`,
+  askQuestion: count => `提示詞教練對這則有 ${count} 項建議，要怎麼送出？`,
   reviewFailed: reason => `這次沒有評審（${reason}），已照原文送出`,
   appended: count => `已附加 ${count} 項補充。Claude 讀得到，你的訊息沒有更動：`,
   rewrote: '已改寫這則 prompt。',
   originalWas: text => `原文：${text}`,
   rewriteRefused: reason => `沒有採用改寫版（${reason}）`,
   hintsLeft: count => `另有 ${count} 項建議沒有套用，用 /prompt-coach last 查看`,
+  flagged: count => `這則有 ${count} 項值得注意的地方，沒辦法自動處理，用 /prompt-coach last 查看`,
   dropCancelled: '提示詞教練：已取消送出，原文在輸入框裡',
   dropEdit: '提示詞教練：建議提示詞已放進輸入框，改完按 Enter 送出',
   dropBusy: '提示詞教練：上一則還在處理，這則已放回輸入框，請稍候再送',
@@ -137,7 +173,7 @@ const zhTW: Strings = {
   status: l =>
     `模式：${l.mode}\n自動模式的做法：${l.style}\n評審方式：${l.engine}\n目前模型：${l.model}（規則：${l.profile}）\n目前 effort：${l.effort}\n這裡的切換只在這個 session 有效；要改預設值，請輸入 /plugin configure prompt-coach@prompt-coach，或到 /config 調整。`,
   switched: (mode, modeName, styleName) => `這個 session 改為「${modeName}」模式${mode === 'auto' ? `（${styleName}）` : ''}。`,
-  unknownWord: word => `不認得「${word}」。可用：coach、auto、off、append、rewrite、status、last。`,
+  unknownWord: word => `不認得「${word}」。可用：coach、auto、off、append、rewrite、status、last、stats、stats reset。`,
   noLast: '這個 session 還沒有評審過任何 prompt。',
   lastHeader: (score, action, via, ms) => `上一次的評審：${score} 分 · ${action} · 評審方式 ${via} · ${(ms / 1000).toFixed(1)} 秒`,
   actions: {
@@ -152,16 +188,75 @@ const zhTW: Strings = {
     skipped: '沒有評審',
   },
   unknownModel: '這個模型沒有專屬規則，只套用通用規則',
+  issuesLine: labels => (labels.length === 0 ? '沒有需要提醒你的地方，已直接送出' : `需要提醒你的地方：${labels.join('、')}`),
+  skipReasons: {
+    short: '太短',
+    'go-ahead': '同意或繼續',
+    answer: '回答 Claude 的提問',
+    question: '單純提問',
+    'no-context': '看不到對話（session 第一則或對話太長）',
+  },
+  statsReport: (total, sessions) => {
+    const skipped = sumOf(total.skipped)
+    const seconds = total.reviewed === 0 ? '0' : (total.reviewMs / total.reviewed / 1000).toFixed(1)
+    const lines = [
+      `統計：${day(total.since)} 起，${sessions} 個 session`,
+      `經手的 prompt：${skipped + total.reviewed} 則`,
+      `· 沒有評審 ${skipped} 則：${listed(
+        (Object.keys(zhTW.skipReasons) as SkipReason[]).map(reason => [zhTW.skipReasons[reason], total.skipped[reason]] as const),
+        '、',
+        '無',
+      )}`,
+      `· 評審 ${total.reviewed} 則，平均 ${seconds} 秒：${listed(
+        [
+          ['沒問題直接送出', total.silent],
+          ['出卡片', total.cards],
+          ['自動附加補充', total.auto.appended],
+          ['自動改寫', total.auto.rewrote],
+          ['自動模式有建議但沒套用', total.auto.flagged],
+          ['評審失敗', total.failed],
+        ],
+        '、',
+        '無',
+      )}`,
+    ]
+    if (total.cards > 0) {
+      lines.push(
+        `卡片上的選擇：${listed(
+          [
+            ['套用建議', total.decisions.applied],
+            ['放回修改', total.decisions.edit],
+            ['用原文', total.decisions.original],
+            ['倒數後自動用原文', total.decisions['auto-sent']],
+            ['取消（含逾時）', total.decisions.cancelled],
+          ],
+          '、',
+          '無',
+        )}`,
+      )
+    }
+    const issues = issueRows(zhTW, total)
+    if (issues.length > 0) {
+      lines.push('各類建議（出現次數／在卡片上選了套用或放回修改）：')
+      for (const [label, entry] of issues) {
+        lines.push(`· ${label} ${entry.seen}／${entry.taken}`)
+      }
+    }
+    lines.push('只記次數，不記 prompt 內容。用 /prompt-coach stats reset 歸零。')
+
+    return lines.join('\n')
+  },
+  noStats: '還沒有任何統計。之後送出的 prompt 會開始累計。',
+  statsReset: sessions => `已清除 ${sessions} 個 session 的統計。`,
 }
 
 const en: Strings = {
   name: 'Prompt Coach',
-  commandDescription: 'Prompt Coach: switch mode (coach, auto, off) or auto style (append, rewrite), or show status and the last review',
-  commandHint: '[coach|auto|off|append|rewrite|status|last]',
+  commandDescription: 'Prompt Coach: switch mode (coach, auto, off) or auto style (append, rewrite), or show status, the last review and stats',
+  commandHint: '[coach|auto|off|append|rewrite|status|last|stats]',
   reviewing: 'reviewing this prompt…',
   checks: { goal: 'Goal', done: 'Done criteria', reference: 'Reference', scope: 'Scope', context: 'Missing info' },
   additions: { target: 'Target', symptom: 'Problem', verify: 'Check', ask_first: 'Ask first' },
-  scoreLabel: score => `score ${score}`,
   labelled: (label, text) => `${label}: ${text}`,
   tipsLabel: 'Tips',
   checkHints: {
@@ -189,15 +284,14 @@ const en: Strings = {
   escHint: 'Esc cancels too',
   autoSendIn: seconds => `Sends as typed in ${seconds} s`,
   autoSent: seconds => `No answer in ${seconds} s; sent as typed`,
-  askQuestion: score => `Prompt Coach scored this ${score}. How should it be sent?`,
-  clean: score => `Nothing to change (${score})`,
-  passed: score => `Scored ${score}; sent`,
+  askQuestion: count => `Prompt Coach has ${count} suggestion${count === 1 ? '' : 's'} for this prompt. How should it be sent?`,
   reviewFailed: reason => `No review this time (${reason}); sent as typed`,
   appended: count => `Attached ${count} note${count === 1 ? '' : 's'}. Claude reads them; your message is unchanged:`,
   rewrote: 'Rewrote this prompt.',
   originalWas: text => `As typed: ${text}`,
   rewriteRefused: reason => `The rewrite was not used (${reason})`,
   hintsLeft: count => `${count} more suggestion${count === 1 ? ' was' : 's were'} not applied; see /prompt-coach last`,
+  flagged: count => `${count === 1 ? 'One thing' : `${count} things`} in this prompt ${count === 1 ? 'is' : 'are'} worth a look and could not be handled on their own; see /prompt-coach last`,
   dropCancelled: 'Prompt Coach: not sent; your prompt is back in the box',
   dropEdit: 'Prompt Coach: the suggested prompt is in the box; edit it and press Enter',
   dropBusy: 'Prompt Coach: still working on the previous prompt; this one is back in the box, send it again in a moment',
@@ -221,7 +315,7 @@ const en: Strings = {
   status: l =>
     `Mode: ${l.mode}\nAuto style: ${l.style}\nReview engine: ${l.engine}\nModel: ${l.model} (rules: ${l.profile})\nEffort: ${l.effort}\nSwitching here lasts for this session. To change the defaults, run /plugin configure prompt-coach-en@prompt-coach, or edit them in /config.`,
   switched: (mode, modeName, styleName) => `This session now runs in ${modeName} mode${mode === 'auto' ? ` (${styleName})` : ''}.`,
-  unknownWord: word => `Unknown word "${word}". Try: coach, auto, off, append, rewrite, status, last.`,
+  unknownWord: word => `Unknown word "${word}". Try: coach, auto, off, append, rewrite, status, last, stats, stats reset.`,
   noLast: 'No prompt has been reviewed in this session yet.',
   lastHeader: (score, action, via, ms) => `Last review: score ${score} · ${action} · via ${via} · ${(ms / 1000).toFixed(1)} s`,
   actions: {
@@ -236,6 +330,66 @@ const en: Strings = {
     skipped: 'not reviewed',
   },
   unknownModel: 'no rules for this model; the general rules apply',
+  issuesLine: labels => (labels.length === 0 ? 'Nothing worth your attention; sent as typed' : `Worth your attention: ${labels.join(', ')}`),
+  skipReasons: {
+    short: 'too short',
+    'go-ahead': 'go-ahead',
+    answer: 'answer to Claude',
+    question: 'plain question',
+    'no-context': 'no view of the session (its first prompt, or too long)',
+  },
+  statsReport: (total, sessions) => {
+    const skipped = sumOf(total.skipped)
+    const seconds = total.reviewed === 0 ? '0' : (total.reviewMs / total.reviewed / 1000).toFixed(1)
+    const lines = [
+      `Stats since ${day(total.since)}, ${sessions} session${sessions === 1 ? '' : 's'}`,
+      `Prompts seen: ${skipped + total.reviewed}`,
+      `· Not reviewed: ${skipped} (${listed(
+        (Object.keys(en.skipReasons) as SkipReason[]).map(reason => [en.skipReasons[reason], total.skipped[reason]] as const),
+        ', ',
+        'none',
+      )})`,
+      `· Reviewed: ${total.reviewed}, ${seconds} s on average (${listed(
+        [
+          ['nothing to say', total.silent],
+          ['card shown', total.cards],
+          ['notes attached', total.auto.appended],
+          ['rewritten', total.auto.rewrote],
+          ['auto, suggestion not applied', total.auto.flagged],
+          ['review failed', total.failed],
+        ],
+        ', ',
+        'none',
+      )})`,
+    ]
+    if (total.cards > 0) {
+      lines.push(
+        `On the cards: ${listed(
+          [
+            ['used the suggestion', total.decisions.applied],
+            ['put back to edit', total.decisions.edit],
+            ['sent as typed', total.decisions.original],
+            ['sent as typed after the countdown', total.decisions['auto-sent']],
+            ['cancelled or timed out', total.decisions.cancelled],
+          ],
+          ', ',
+          'none',
+        )}`,
+      )
+    }
+    const issues = issueRows(en, total)
+    if (issues.length > 0) {
+      lines.push('Suggestions by kind (found / used or put back to edit from a card):')
+      for (const [label, entry] of issues) {
+        lines.push(`· ${label} ${entry.seen}/${entry.taken}`)
+      }
+    }
+    lines.push('Counts only, never what a prompt said. /prompt-coach stats reset clears them.')
+
+    return lines.join('\n')
+  },
+  noStats: 'No stats yet. Prompts sent from now on are counted.',
+  statsReset: sessions => `Cleared the stats of ${sessions} session${sessions === 1 ? '' : 's'}.`,
 }
 
 export function stringsFor(language: Language): Strings {

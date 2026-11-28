@@ -98,11 +98,11 @@ export function cardLines(held: Held, s: Strings): CardLine[] {
   const { outcome } = held
   // A pane's title bar names the coach already; the band has nothing around it that does.
   // An effort level not yet seen is left out: the default it would show may not be the one in force.
+  // No score: a card means something is worth a look, and the score is in `/prompt-coach last`.
   const title = [
     held.where === 'band' ? s.name : undefined,
     held.modelLabel,
     outcome.isEffortAssumed ? undefined : `effort ${outcome.effort}`,
-    s.scoreLabel(outcome.score),
   ]
     .filter((part): part is string => part !== undefined)
     .join(' · ')

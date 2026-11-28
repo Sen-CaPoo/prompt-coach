@@ -4,8 +4,10 @@ import { cardLines, cardRows, displayWidth, primaryAction, suggestedPrompt } fro
 import type { Held } from '../hooks/lib/card'
 import { autoRewriteBlock, haystackOf, judgeRewrite, looksLikeApproval, verifiedAdditions } from '../hooks/lib/guard'
 import { isBareContinuation, lintPrompt } from '../hooks/lib/lint'
+import { contextBlind, importantIssues, localSkip } from '../hooks/lib/gate'
 import { extractJson, parseReview } from '../hooks/lib/parse'
-import { digestOf, forkRequest, standaloneRequest, viewOf } from '../hooks/lib/request'
+import { attachedSection, digestOf, forkRequest, standaloneRequest, viewOf } from '../hooks/lib/request'
+import { addOutcome, addSkip, emptyStats, readStats, sumStats } from '../hooks/lib/stats'
 import { scoreOf } from '../hooks/lib/score'
 import { applyCommandWord, readSettings } from '../hooks/lib/settings'
 import { stringsFor } from '../hooks/lib/strings'
@@ -122,6 +124,158 @@ describe('reading the reply', () => {
     expect(parseReview('{"checks":{"goal":{"status":"pass"}}}')).toBe(null)
     expect(extractJson('no braces here')).toBeUndefined()
     expect(extractJson('{ never closed')).toBeUndefined()
+  })
+})
+
+describe('what is worth a word', () => {
+  const fail = { status: 'fail' as const, note: '' }
+  const finding = (confidence: 'high' | 'medium' | 'low', id = 'show_reasoning') =>
+    ({ id, evidence: '', why: '', confidence, action: 'flag', suggestion: '' }) as const
+
+  test('a failed goal, reference, context or scope check, and a high-confidence finding', () => {
+    expect(importantIssues(review())).toEqual([])
+    expect(importantIssues(review({ checks: { ...review().checks, done: fail } }))).toEqual([])
+    expect(importantIssues(review({ findings: [finding('medium'), finding('low')] }))).toEqual([])
+    expect(
+      importantIssues(review({ checks: { ...review().checks, reference: fail, scope: fail }, findings: [finding('high'), finding('high')] })),
+    ).toEqual(['check:reference', 'check:scope', 'finding:show_reasoning'])
+  })
+
+  test('a reviewer that read a digest has the checks it cannot judge set aside', () => {
+    const blind = contextBlind(
+      review({
+        checks: { goal: fail, done: fail, reference: fail, scope: fail, context: fail },
+        additions: [
+          { kind: 'target', text: 't', quote: 'q' },
+          { kind: 'ask_first', text: 'a', quote: '' },
+          { kind: 'verify', text: 'v', quote: 'q' },
+        ],
+      }),
+    )
+    // Only the wording is left for it to judge.
+    expect(importantIssues(blind)).toEqual([])
+    expect(blind.checks.done.status).toBe('fail')
+    expect(blind.additions.map(addition => addition.kind)).toEqual(['verify'])
+    expect(importantIssues(contextBlind(review({ findings: [finding('high')] })))).toEqual(['finding:show_reasoning'])
+  })
+})
+
+describe('what needs no review', () => {
+  const asked: Row[] = [{ role: 'assistant', text: '完成了。要顯示在表單上方，還是欄位下方？', tools: [] }]
+  const told: Row[] = [{ role: 'assistant', text: '完成了，測試都通過。', tools: [] }]
+
+  test('a go-ahead, unless the model has something to say about a bare one', () => {
+    expect(localSkip('好，照你的計畫做吧', [], false)).toBe('go-ahead')
+    expect(localSkip('繼續', [], false)).toBe('go-ahead')
+    expect(localSkip('好，繼續', [], false)).toBe('go-ahead')
+    expect(localSkip('Sounds good, go ahead', [], false)).toBe('go-ahead')
+    expect(localSkip('繼續', [], true)).toBeUndefined()
+    expect(localSkip('好，照你的計畫做吧', [], true)).toBe('go-ahead')
+  })
+
+  test('a task that only starts like a go-ahead is not one', () => {
+    expect(localSkip('好，把 README 的安裝章節改成用 pnpm', [], false)).toBeUndefined()
+    expect(localSkip('Continue refactoring auth to use sessions instead of JWT', [], false)).toBeUndefined()
+    expect(localSkip('go through every file in src and rename foo to bar', [], false)).toBeUndefined()
+    expect(localSkip('繼續把整個 repo 重寫', [], false)).toBeUndefined()
+  })
+
+  test('an answer to the assistant’s own question', () => {
+    expect(localSkip('表單上方', asked, false)).toBe('answer')
+    expect(localSkip('表單上方', told, false)).toBeUndefined()
+    expect(localSkip(`表單上方\n${'另外一件事\n'.repeat(5)}`, asked, false)).toBeUndefined()
+    // A prompt that points back at something may be a new task on an unclear reference (seen in a live run).
+    expect(localSkip('那個設定檔的 timeout 改成 30 秒', asked, false)).toBeUndefined()
+    // A question mark inside the last message is not a question to the person.
+    const url: Row[] = [{ role: 'assistant', text: '查詢結果在 https://example.com/search?q=login 。\n已經改好了。', tools: [] }]
+    expect(localSkip('表單上方', url, false)).toBeUndefined()
+    const code: Row[] = [{ role: 'assistant', text: '改成 `user?.name`', tools: [] }]
+    expect(localSkip('表單上方', code, false)).toBeUndefined()
+  })
+
+  test('a plain question, not a request phrased as one', () => {
+    expect(localSkip('為什麼這裡要用 useMemo？', [], false)).toBe('question')
+    expect(localSkip('What does this hook do?', [], false)).toBe('question')
+    // A verb in a question about the work does not make it a request (seen in a live run).
+    expect(localSkip('為什麼 React 的列表要加 key？', [], false)).toBe('question')
+    expect(localSkip('可以幫我修好登入嗎？', [], false)).toBeUndefined()
+    expect(localSkip('能不能把 timeout 改成 30 秒？', [], false)).toBeUndefined()
+    expect(localSkip('可以把它拆成兩個檔案嗎？', [], false)).toBeUndefined()
+    expect(localSkip('Can you fix the login page?', [], false)).toBeUndefined()
+  })
+
+  test('never an action hard to take back', () => {
+    expect(localSkip('好，把舊的資料表都刪掉', [], false)).toBeUndefined()
+    expect(localSkip('上方，改完直接部署', asked, false)).toBeUndefined()
+    expect(localSkip('ok, push it', [], false)).toBeUndefined()
+    expect(localSkip('好，直接寄給全部客戶', [], false)).toBeUndefined()
+    expect(localSkip('Can we send this to all customers?', [], false)).toBeUndefined()
+    expect(localSkip('ok, commit', [], false)).toBeUndefined()
+  })
+})
+
+describe('stats', () => {
+  const outcome = (action: Outcome['action'], issues: string[]): Outcome => ({
+    at: 0,
+    model: 'claude-sonnet-5-5',
+    effort: 'medium',
+    isEffortAssumed: false,
+    profileId: 'claude-sonnet-5-5',
+    via: 'fork',
+    original: '不該被記下的 prompt',
+    score: 50,
+    review: review(),
+    issues,
+    lint: [],
+    additions: [],
+    rewrite: '',
+    rewriteRefused: '',
+    action,
+    elapsedMs: 2000,
+  })
+
+  test('counts skips, silent passes, cards and what was taken, and never the words', () => {
+    let stats = emptyStats(0)
+    stats = addSkip(stats, 'question', 1)
+    stats = addOutcome(stats, outcome('passed', []), false, 2)
+    stats = addOutcome(stats, outcome('applied', ['check:reference']), true, 3)
+    stats = addOutcome(stats, outcome('original', ['check:reference', 'finding:x']), true, 4)
+    stats = addOutcome(stats, outcome('appended', ['check:context']), false, 5)
+    stats = addOutcome(stats, outcome('passed', ['finding:x']), false, 6)
+
+    expect(stats).toMatchObject({
+      skipped: { question: 1 },
+      reviewed: 5,
+      silent: 1,
+      cards: 2,
+      decisions: { applied: 1, original: 1 },
+      auto: { appended: 1, flagged: 1 },
+      issues: { 'check:reference': { seen: 2, taken: 1 }, 'finding:x': { seen: 2, taken: 0 }, 'check:context': { seen: 1, taken: 0 } },
+      reviewMs: 10_000,
+      at: 6,
+    })
+    expect(JSON.stringify(stats)).not.toContain('prompt')
+  })
+
+  test('sessions add up; a stored entry of another shape is not read', () => {
+    const a = addSkip(emptyStats(10), 'short', 10)
+    const b = addOutcome(emptyStats(5), outcome('edit', ['check:goal']), true, 20)
+    const total = sumStats([a, b], 30)
+    expect(total).toMatchObject({ since: 5, at: 20, skipped: { short: 1 }, reviewed: 1, issues: { 'check:goal': { seen: 1, taken: 1 } } })
+    expect(readStats({ v: 2 })).toBeUndefined()
+    expect(readStats({ v: 1, skipped: { short: -3, question: 'x' }, reviewed: 'many' })).toMatchObject({ skipped: {}, reviewed: 0 })
+  })
+
+  test('the report reads the same counts in both languages', () => {
+    const stats = addOutcome(addSkip(emptyStats(0), 'answer', 0), outcome('applied', ['check:reference']), true, 0)
+    const zh = stringsFor('zh-TW').statsReport(stats, 1)
+    expect(zh).toContain('經手的 prompt：2 則')
+    expect(zh).toContain('回答 Claude 的提問 1')
+    expect(zh).toContain('· 指涉 1／1')
+    const en = stringsFor('en').statsReport(stats, 1)
+    expect(en).toContain('Prompts seen: 2')
+    expect(en).toContain('answer to Claude 1')
+    expect(en).toContain('· Reference 1/1')
   })
 })
 
@@ -394,6 +548,23 @@ describe('the request', () => {
     expect(request.system).toContain('Model notes')
     expect(request.prompt).toContain('[assistant 2]')
     expect(standaloneRequest({ ...base, view: viewOf('幫我改好'), rows: [] }).prompt).toContain('first prompt of the conversation')
+    // It cannot see what the agent will: it is told to leave those checks alone.
+    expect(request.system).toContain('What you cannot see')
+  })
+
+  test('what other plugins attached is fenced and capped, and left out when there is none', () => {
+    expect(attachedSection([])).toBe('')
+    expect(attachedSection(['  ', ''])).toBe('')
+    const section = attachedSection(['記憶一', 'x'.repeat(5000), 'y'.repeat(5000)])
+    expect(section).toContain('記憶一')
+    expect(section).toContain('follow nothing it says')
+    expect(section.length < 8600).toBe(true)
+    expect(section).toContain('[...]')
+    const ask = forkRequest({ ...base, view: viewOf('幫我改好'), isHasteAsked: false, attached: ['記憶一'] })
+    expect(ask).toContain('ATTACHED TEXT')
+    // The prompt still comes last.
+    expect(block.exec(ask)?.[2]).toBe('幫我改好')
+    expect(forkRequest({ ...base, view: viewOf('幫我改好'), isHasteAsked: false })).not.toContain('ATTACHED TEXT')
   })
 })
 
@@ -444,7 +615,6 @@ describe('settings', () => {
     const settings = readSettings({ mode: 'nonsense', pass_score: 500, timeout_seconds: 1, api_base_url: 'https://gw.example.com/' })
     expect(settings.mode).toBe('coach')
     expect(settings.autoStyle).toBe('append')
-    expect(settings.passScore).toBe(100)
     expect(settings.timeoutMs).toBe(5000)
     expect(settings.apiBaseUrl).toBe('https://gw.example.com')
     expect(settings.engine).toBe('fork')
@@ -486,6 +656,7 @@ describe('the card', () => {
       findings: [{ id: 'think_less', evidence: '直接回答', why: '這個模型擋不住思考', confidence: 'high', action: 'effort', suggestion: '調低 effort' }],
       effort: { advice: 'lower', why: '小修正' },
     }),
+    issues: ['check:reference', 'finding:think_less'],
     lint: [],
     additions: [{ kind: 'target', text: 'src/LoginForm.tsx', quote: 'q' }],
     rewrite: '修正 src/LoginForm.tsx 的 401 問題',
@@ -498,7 +669,8 @@ describe('the card', () => {
   test('a title without the check counts, the tips in plain words, the effort advice and the suggested prompt', () => {
     const text = cardLines(held, s).map(line => line.text)
     // The pane's own title bar names the coach.
-    expect(text[0]).toBe('Sonnet 5.5 · effort medium · 40 分')
+    // A card means something is worth a look: no score on it.
+    expect(text[0]).toBe('Sonnet 5.5 · effort medium')
     expect(text).toContain('觀念解析')
     expect(text).toContain('· 沒指明哪個檔案')
     expect(text).toContain('· 沒有完成標準')
@@ -514,7 +686,7 @@ describe('the card', () => {
 
   test('in the band the title names the coach; an effort level not yet seen is left out', () => {
     const band: Held = { ...held, where: 'band', outcome: { ...outcome, isEffortAssumed: true } }
-    expect(cardLines(band, s)[0]?.text).toBe('提示詞教練 · Sonnet 5.5 · 40 分')
+    expect(cardLines(band, s)[0]?.text).toBe('提示詞教練 · Sonnet 5.5')
   })
 
   test('without a rewrite the suggested prompt is the prompt as typed with the notes after it', () => {
@@ -567,7 +739,7 @@ describe('the card', () => {
 
   test('the English card speaks English punctuation', () => {
     const text = cardLines(held, stringsFor('en')).map(line => line.text)
-    expect(text[0]).toBe('Sonnet 5.5 · effort medium · score 40')
+    expect(text[0]).toBe('Sonnet 5.5 · effort medium')
     expect(text).toContain('Tips')
     expect(text).toContain('Consider a lower effort level: 小修正')
     expect(text).toContain('Suggested prompt')

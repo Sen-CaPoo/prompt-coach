@@ -7,22 +7,27 @@ import { cardLines, cardRows, drawCard, primaryAction, suggestedPrompt } from '.
 import type { Decision, Held } from './lib/card'
 import { isBehindGateway, reviewByApi, reviewByComplete, reviewByFork } from './lib/engine'
 import type { ReviewReply } from './lib/engine'
+import { contextBlind, importantIssues, isRisky, localSkip } from './lib/gate'
 import { autoRewriteBlock, haystackOf, judgeRewrite, verifiedAdditions } from './lib/guard'
 import { lintPrompt } from './lib/lint'
 import { parseReview } from './lib/parse'
 import { forkRequest, standaloneRequest, viewOf } from './lib/request'
 import { scoreOf } from './lib/score'
 import { applyCommandWord, readSettings } from './lib/settings'
-import { refusalText, stringsFor } from './lib/strings'
+import { addFailure, addOutcome, addSkip, emptyStats, readStats, STATS_KEEP_MS, STATS_PREFIX, sumStats } from './lib/stats'
+import type { Stats } from './lib/stats'
+import { issueLabel, refusalText, stringsFor } from './lib/strings'
 import type { Strings } from './lib/strings'
-import type { Addition, Effort, Language, LintHit, Outcome, PromptView, Row, Settings } from './lib/types'
+import type { Addition, Effort, Language, LintHit, Outcome, PromptView, Row, Settings, SkipReason } from './lib/types'
 import { pause } from './lib/wait'
 
 // Prompt Coach: reviews each prompt the person sends, before the turn starts,
 // against Anthropic's prompting guidance for the session's model and effort.
 //
-// prompt.submit   review, then by mode: hold the prompt and show a card (coach),
-//                 or attach notes / replace the text without asking (auto).
+// prompt.submit   skip what needs no review, review the rest; then, only when
+//                 something is worth the person's attention, by mode: hold the
+//                 prompt and show a card (coach), or attach notes / replace the
+//                 text without asking (auto). Otherwise nothing is said.
 // turn.step       remembers the effort of the session's last request.
 // ui.render       draws the card in a pane, or in the band above the prompt.
 // command.run     /prompt-coach switches mode for the session and reports.
@@ -73,6 +78,51 @@ type Submission = {
   effort: Effort
   isEffortAssumed: boolean
   rows: Row[]
+  /** What other plugins attached to the prompt before this hook. */
+  attached: readonly string[]
+}
+
+/** Writes this session's counts: read, change, write back. A failure here changes nothing for the prompt. */
+async function recordStats($: EngineInterface, change: (stats: Stats, now: number) => Stats): Promise<void> {
+  try {
+    const now = await $.clock.now()
+    const key = `${STATS_PREFIX}${await $.session.id()}`
+    const stored = readStats(await $.store.get(key))
+    if (stored === undefined) {
+      // A session's first count: entries long past are cleared, once per session.
+      for (const other of await $.store.keys()) {
+        if (other.startsWith(STATS_PREFIX) && other !== key) {
+          const entry = readStats(await $.store.get(other))
+          if (entry === undefined || now - entry.at > STATS_KEEP_MS) {
+            await $.store.delete(other)
+          }
+        }
+      }
+    }
+    await $.store.set(key, change(stored ?? emptyStats(now), now))
+  } catch {
+    // Counting is never worth holding a prompt up for.
+  }
+}
+
+/** Every session's counts, read from the store. */
+async function readAllStats($: EngineInterface): Promise<{ keys: string[]; entries: Stats[] }> {
+  const keys = (await $.store.keys()).filter(key => key.startsWith(STATS_PREFIX))
+  const entries: Stats[] = []
+  for (const key of keys) {
+    const entry = readStats(await $.store.get(key))
+    if (entry !== undefined) {
+      entries.push(entry)
+    }
+  }
+
+  return { keys, entries }
+}
+
+/** A prompt sent on without a model review: counted, and noted in the debug log. */
+async function skip($: EngineInterface, reason: SkipReason): Promise<void> {
+  $.ui.log(`skipped reason=${reason}`, { to: 'debug' })
+  await recordStats($, (stats, now) => addSkip(stats, reason, now))
 }
 
 /** What `/prompt-coach` switched for this session, or undefined. */
@@ -137,9 +187,15 @@ async function readRows($: EngineInterface): Promise<Row[]> {
   }))
 }
 
-/** Asks for the review by the configured route, falling back to a plain completion. */
-async function askReviewer($: EngineInterface, submission: Submission): Promise<ReviewReply> {
-  const { settings, profile, effort, isEffortAssumed, view, lint, rows, model } = submission
+/**
+ * Asks for the review by the configured route. A fork that cannot be made
+ * (before the session's first request, after a resume, or past
+ * `fork_max_tokens`) answers 'no-context': a plain completion would review
+ * the prompt without the instruction files and memory the agent will have,
+ * which is how a review starts from nothing.
+ */
+async function askReviewer($: EngineInterface, submission: Submission): Promise<ReviewReply | 'no-context'> {
+  const { settings, profile, effort, isEffortAssumed, view, lint, rows, model, attached } = submission
 
   if (settings.backend === 'api_key') {
     const apiKey = settings.apiKey !== '' ? settings.apiKey : ((await $.env.get('PROMPT_COACH_API_KEY')) ?? '')
@@ -155,19 +211,19 @@ async function askReviewer($: EngineInterface, submission: Submission): Promise<
   if (settings.engine === 'fork') {
     const usage = await $.session.usage()
     // A fork reads the whole conversation again, so its cost grows with it.
-    if ((usage.context.tokens ?? 0) <= settings.forkMaxTokens) {
-      if (isGateway === undefined) {
-        isGateway = await isBehindGateway($)
-      }
-      // Naming an effort level is free where it rides its own message; behind a
-      // gateway it would write the conversation to the cache again, so none is named.
-      const isEffortNamed = settings.forkEffort === 'low' && !isGateway && effort !== 'low'
-      const ask = forkRequest({ profile, effort, isEffortAssumed, view, lint, isHasteAsked: !isEffortNamed })
-      const reply = await reviewByFork($, ask, isEffortNamed, settings.timeoutMs)
-      if (reply !== 'nothing-to-fork') {
-        return reply
-      }
+    if ((usage.context.tokens ?? 0) > settings.forkMaxTokens) {
+      return 'no-context'
     }
+    if (isGateway === undefined) {
+      isGateway = await isBehindGateway($)
+    }
+    // Naming an effort level is free where it rides its own message; behind a
+    // gateway it would write the conversation to the cache again, so none is named.
+    const isEffortNamed = settings.forkEffort === 'low' && !isGateway && effort !== 'low'
+    const ask = forkRequest({ profile, effort, isEffortAssumed, view, lint, isHasteAsked: !isEffortNamed, attached })
+    const reply = await reviewByFork($, ask, isEffortNamed, settings.timeoutMs)
+
+    return reply === 'nothing-to-fork' ? 'no-context' : reply
   }
   const request = standaloneRequest({ profile, effort, isEffortAssumed, view, lint, rows })
   const reviewModel = resolveReviewModel(settings.reviewModel, model, false)
@@ -221,7 +277,7 @@ async function askByDialog($: EngineInterface, mine: Held, s: Strings): Promise<
   const action = primaryAction(mine.outcome)
   const choices = action === 'none' ? [s.sendOriginal, s.editInBox] : [s.applyPrompt, s.sendOriginal, s.editInBox]
   try {
-    const answer = await $.ui.ask(s.askQuestion(mine.outcome.score), choices)
+    const answer = await $.ui.ask(s.askQuestion(mine.outcome.issues.length), choices)
     if (answer === s.applyPrompt && action !== 'none') {
       return 'apply'
     }
@@ -334,6 +390,7 @@ function describeLast(outcome: Outcome, s: Strings): string {
   const { review } = outcome
   const lines = [s.lastHeader(outcome.score, s.actions[outcome.action] ?? outcome.action, outcome.via, outcome.elapsedMs)]
   lines.push(s.originalWas(short(outcome.original, 400)))
+  lines.push(s.issuesLine(outcome.issues.map(issue => issueLabel(s, issue))))
   for (const id of ['goal', 'reference', 'done', 'scope', 'context'] as const) {
     const check = review.checks[id]
     if (check.status !== 'na') {
@@ -374,9 +431,21 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
   on('command.run', { command: COMMAND }, async ($, e) => {
     const settings = await currentSettings($)
     const s = stringsFor(languageOf($))
-    const word = e.args.trim().toLowerCase()
+    const word = e.args.trim().toLowerCase().replace(/\s+/g, ' ')
     if (word === 'last') {
       return { text: last === null ? s.noLast : describeLast(last, s) }
+    }
+    if (word === 'stats' || word === 'stats reset') {
+      const { keys, entries } = await readAllStats($)
+      if (word === 'stats reset') {
+        for (const key of keys) {
+          await $.store.delete(key)
+        }
+
+        return { text: s.statsReset(keys.length) }
+      }
+
+      return { text: entries.length === 0 ? s.noStats : s.statsReport(sumStats(entries, await $.clock.now()), entries.length) }
     }
     if (word === '' || word === 'status') {
       const model = await $.session.model()
@@ -459,8 +528,11 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
       const profile = resolveProfile(model)
       const effort = seen !== undefined && seen.model === model ? seen.effort : undefined
       const lint = lintPrompt(text)
-      const isWorthShort = lint.some(hit => profile.reviewShortOn.includes(hit.id))
+      // Short as it is, 「全部刪掉」 is looked at, and so is what the model's rules single out.
+      const isWorthShort = lint.some(hit => profile.reviewShortOn.includes(hit.id)) || isRisky(text)
       if (text.trim().length < settings.minChars && !isWorthShort) {
+        await skip($, 'short')
+
         return await next(e)
       }
       const surface = await $.session.surface()
@@ -469,12 +541,28 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
         return await next(e)
       }
 
-      const view = viewOf(text)
-      $.ui.status(s.reviewing)
-      let reply: ReviewReply
-      let rows: Row[] = []
+      let rows: Row[]
       try {
         rows = await readRows($)
+      } catch {
+        // Without the conversation there is nothing to check the prompt or a note against.
+        await skip($, 'no-context')
+
+        return await next(e)
+      }
+      // A go-ahead, an answer to the assistant's question, a plain question:
+      // the agent has what it needs, or will ask. No model call, nothing said.
+      const skipped = localSkip(text, rows, profile.reviewShortOn.includes('bare_continue'))
+      if (skipped !== undefined) {
+        await skip($, skipped)
+
+        return await next(e)
+      }
+
+      const view = viewOf(text)
+      $.ui.status(s.reviewing)
+      let reply: ReviewReply | 'no-context'
+      try {
         reply = await askReviewer($, {
           settings,
           view,
@@ -484,6 +572,7 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
           effort: effort ?? profile.claudeCodeDefaultEffort,
           isEffortAssumed: effort === undefined,
           rows,
+          attached: e.context ?? [],
         })
       } catch (error) {
         reply = { isOk: false, reason: String(error).slice(0, 80) }
@@ -493,14 +582,25 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
       if (next.signal.aborted) {
         return await next(e)
       }
-      const review = reply.isOk ? parseReview(reply.text) : null
-      if (!reply.isOk || review === null) {
-        const reason = reply.isOk ? 'unreadable reply' : reply.reason
-        $.ui.log(`review failed: ${reason}${reply.isOk ? ` | ${short(reply.text, 300)}` : ''}`, { to: 'debug' })
-        $.ui.toast(s.reviewFailed(reason))
+      if (reply === 'no-context') {
+        // Nothing to review it against: sent as typed, without a word.
+        await skip($, 'no-context')
 
         return await next(e)
       }
+      const parsed = reply.isOk ? parseReview(reply.text) : null
+      if (!reply.isOk || parsed === null) {
+        const reason = reply.isOk ? 'unreadable reply' : reply.reason
+        $.ui.log(`review failed: ${reason}${reply.isOk ? ` | ${short(reply.text, 300)}` : ''}`, { to: 'debug' })
+        $.ui.toast(s.reviewFailed(reason))
+        const failedAt = await $.clock.now()
+        await recordStats($, (stats, now) => addFailure(stats, failedAt - startedAt, now))
+
+        return await next(e)
+      }
+      // A reviewer that read a digest instead of the session cannot judge what
+      // the session settles: those checks and the notes resting on them are set aside.
+      const review = reply.via === 'fork' ? parsed : contextBlind(parsed)
       // The reviewer was told the effort level is unknown and to give no advice;
       // advice it gives anyway was judged against a guess, so it is dropped here.
       if (effort === undefined) {
@@ -521,6 +621,7 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
         original: text,
         score: scoreOf(review),
         review,
+        issues: importantIssues(review),
         lint,
         additions: verifiedAdditions(review.additions, haystack, text),
         rewrite: verdict.isOk ? review.rewrite.trim() : '',
@@ -532,15 +633,26 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
       const hints = hintCount(outcome)
       // One line per review in the debug log (claude --debug), for when something looks off.
       $.ui.log(
-        `reviewed via=${outcome.via} ms=${outcome.elapsedMs} model=${model} effort=${outcome.effort} kind=${review.kind} score=${outcome.score} findings=${review.findings.length} notes=${outcome.additions.length}/${review.additions.length} rewrite=${outcome.rewrite !== '' ? 'ok' : outcome.rewriteRefused}${reply.cache === undefined ? '' : ` cache=${reply.cache}`}`,
+        `reviewed via=${outcome.via} ms=${outcome.elapsedMs} model=${model} effort=${outcome.effort} kind=${review.kind} score=${outcome.score} issues=${outcome.issues.length === 0 ? 'none' : outcome.issues.join(',')} findings=${review.findings.length} notes=${outcome.additions.length}/${review.additions.length} rewrite=${outcome.rewrite !== '' ? 'ok' : outcome.rewriteRefused} attached=${(e.context ?? []).length}${reply.cache === undefined ? '' : ` cache=${reply.cache}`}`,
         { to: 'debug' },
       )
+      /** Counts the outcome once its fate is known. */
+      const count = (isCard: boolean) => recordStats($, (stats, now) => addOutcome(stats, outcome, isCard, now))
+
+      // Nothing worth the person's time: the prompt goes out as typed, and
+      // nothing is shown or attached. The review stays in `/prompt-coach last`.
+      if (outcome.issues.length === 0) {
+        await count(false)
+
+        return await next(e)
+      }
 
       if (settings.mode === 'auto') {
         if (settings.autoStyle === 'rewrite' && outcome.rewrite !== '') {
           const block = autoRewriteBlock(text, outcome.rewrite, review)
           if (block === undefined) {
             outcome.action = 'rewrote'
+            await count(false)
             // Logged once the prompt is in, so the rows sit under it in the transcript.
             const entered = await next({ ...e, text: outcome.rewrite })
             logLines($, [s.rewrote, s.originalWas(short(text, 500)), ...(hints > 0 ? [s.hintsLeft(hints)] : [])])
@@ -552,31 +664,21 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
         }
         if (outcome.additions.length > 0) {
           outcome.action = 'appended'
+          await count(false)
           const notes = outcome.additions.map(addition => `· ${s.additions[addition.kind]}：${addition.text}`)
           const entered = await next({ ...e, context: [...(e.context ?? []), contextBlock(outcome.additions)] })
           logLines($, [s.appended(notes.length), ...notes, ...(hints > 0 ? [s.hintsLeft(hints)] : [])])
 
           return entered
         }
+        await count(false)
         const entered = await next(e)
-        if (hints > 0) {
-          $.ui.log(s.hintsLeft(hints))
-        }
+        $.ui.log(s.flagged(outcome.issues.length))
 
         return entered
       }
 
-      // Coach mode.
-      const hasIssue =
-        Object.values(review.checks).some(check => check.status === 'fail') ||
-        review.findings.length > 0 ||
-        review.effort.advice !== 'keep'
-      if (outcome.score >= settings.passScore || (!hasIssue && primaryAction(outcome) === 'none')) {
-        $.ui.toast(hasIssue ? s.passed(outcome.score) : s.clean(outcome.score))
-
-        return await next(e)
-      }
-
+      // Coach mode, with something worth a look: the card.
       const modelLabel = profile.id === 'generic' ? model : profile.label
       const mine: Held = { outcome, modelLabel, where: 'pane', decision: null, isBandCollapsed: false }
       held = mine
@@ -586,11 +688,13 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
 
       if (decision === 'apply') {
         outcome.action = 'applied'
+        await count(true)
 
         return await next({ ...e, text: draft })
       }
       if (decision === 'original' || decision === 'auto-sent') {
         outcome.action = decision === 'original' ? 'original' : 'auto-sent'
+        await count(true)
         if (decision === 'auto-sent') {
           $.ui.toast(s.autoSent(Math.round(settings.autoSendMs / 1000)))
         }
@@ -599,6 +703,7 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
       }
       if (decision === 'edit') {
         outcome.action = 'edit'
+        await count(true)
         passNextUntil = (await $.clock.now()) + EDIT_PASS_MS
         if (draft !== '') {
           // The engine puts a dropped prompt back in the box; the draft replaces it
@@ -616,6 +721,7 @@ export function coach(on: On, pluginOptions: PluginOptions): void {
         return { drop: draft !== '' ? s.dropEdit : s.dropCancelled }
       }
       outcome.action = 'cancelled'
+      await count(true)
       cancelledText = text
 
       return { drop: s.dropCancelled }
